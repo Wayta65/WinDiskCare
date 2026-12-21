@@ -1,14 +1,8 @@
 from __future__ import annotations
 
-import csv
 import hashlib
-import json
 import os
-import shutil
-import tempfile
-import uuid
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
 from pathlib import Path
 
 from send2trash import send2trash
@@ -103,135 +97,9 @@ def scan_directory(root: str | Path, large_threshold_mb: float = 100) -> ScanRes
     return result
 
 
-def _quarantine_root() -> Path:
-    base = Path(os.environ.get("LOCALAPPDATA", Path.home() / ".local" / "share"))
-    return base / "WinDiskCare" / "Quarantine"
-
-
-def _manifest_path(root: Path) -> Path:
-    return root / "manifest.json"
-
-
-def _load_manifest(root: Path) -> list[dict]:
-    path = _manifest_path(root)
-    if not path.exists():
-        return []
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise ValueError("隔离清单无法读取或 JSON 已损坏，已停止操作以保护数据") from exc
-    if not isinstance(data, list):
-        raise ValueError("隔离清单格式错误：顶层必须为列表")
-    seen: set[str] = set()
-    required = {"id", "original_path", "quarantine_path", "time"}
-    for item in data:
-        if not isinstance(item, dict) or not required.issubset(item):
-            raise ValueError("隔离清单条目缺少必要字段")
-        if not all(isinstance(item[key], str) and item[key] for key in required):
-            raise ValueError("隔离清单字段类型或内容无效")
-        if item["id"] in seen:
-            raise ValueError("隔离清单存在重复 ID")
-        seen.add(item["id"])
-    return data
-
-
-def _save_manifest(root: Path, manifest: list[dict]) -> None:
-    root.mkdir(parents=True, exist_ok=True)
-    fd, temp_name = tempfile.mkstemp(prefix="manifest-", suffix=".tmp", dir=root)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
-            json.dump(manifest, stream, ensure_ascii=False, indent=2)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temp_name, _manifest_path(root))
-    except Exception:
-        try:
-            os.unlink(temp_name)
-        except OSError:
-            pass
-        raise
-
-
-def quarantine_files(paths: list[str | Path], quarantine_root: str | Path | None = None) -> list[str]:
-    root = Path(quarantine_root) if quarantine_root else _quarantine_root()
-    root.mkdir(parents=True, exist_ok=True)
-    manifest = _load_manifest(root)
-    moved: list[tuple[Path, Path, dict]] = []
-    seen_sources: set[Path] = set()
-    try:
-        for raw in paths:
-            original = Path(raw).expanduser()
-            if original.is_symlink():
-                raise ValueError(f"不允许隔离符号链接：{original}")
-            source = original.resolve(strict=True)
-            if not source.is_file() or source in seen_sources:
-                raise FileNotFoundError(str(source))
-            seen_sources.add(source)
-            token = uuid.uuid4().hex
-            target = root / token
-            if target.exists():
-                raise FileExistsError(str(target))
-            shutil.move(str(source), str(target))
-            item = {
-                "id": token,
-                "original_path": str(source),
-                "quarantine_path": str(target),
-                "time": datetime.now(timezone.utc).isoformat(),
-            }
-            moved.append((source, target, item))
-            manifest.append(item)
-        _save_manifest(root, manifest)
-    except Exception:
-        for source, target, _item in reversed(moved):
-            try:
-                if target.exists() and not source.exists():
-                    source.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.move(str(target), str(source))
-            except OSError:
-                pass
-        raise
-    return [item["id"] for _source, _target, item in moved]
-
-
-def list_quarantined(quarantine_root: str | Path | None = None) -> list[dict]:
-    root = Path(quarantine_root) if quarantine_root else _quarantine_root()
-    return _load_manifest(root)
-
-
-def restore_file(item_id: str, quarantine_root: str | Path | None = None) -> str:
-    root = Path(quarantine_root) if quarantine_root else _quarantine_root()
-    manifest = _load_manifest(root)
-    matches = [item for item in manifest if item["id"] == item_id]
-    if len(matches) != 1:
-        raise KeyError(item_id)
-    item = matches[0]
-    source = Path(item["quarantine_path"])
-    target = Path(item["original_path"])
-    if source.parent.resolve() != root.resolve():
-        raise ValueError("隔离文件路径不在隔离区内，拒绝恢复")
-    if not source.is_file() or source.is_symlink():
-        raise FileNotFoundError(str(source))
-    if target.exists() or target.is_symlink():
-        raise FileExistsError(f"恢复目标已存在，拒绝覆盖：{target}")
-    target.parent.mkdir(parents=True, exist_ok=True)
-    shutil.move(str(source), str(target))
-    updated = [entry for entry in manifest if entry["id"] != item_id]
-    try:
-        _save_manifest(root, updated)
-    except Exception:
-        try:
-            if target.exists() and not source.exists():
-                shutil.move(str(target), str(source))
-        except OSError:
-            pass
-        raise
-    return str(target)
-
-
-
 def delete_files(paths: list[str | Path]) -> list[str]:
-    """Move selected files to the operating system recycle bin, never permanently unlink them."""
-    deleted: list[str] = []
+    """Move selected regular files to the OS recycle bin after validating the whole batch."""
+    validated: list[Path] = []
     seen: set[Path] = set()
     for raw in paths:
         original = Path(raw).expanduser()
@@ -239,28 +107,13 @@ def delete_files(paths: list[str | Path]) -> list[str]:
             raise ValueError(f"不允许删除符号链接：{original}")
         target = original.resolve(strict=True)
         if not target.is_file():
-            raise FileNotFoundError(str(target))
-        if target in seen:
-            continue
-        seen.add(target)
+            raise ValueError(f"只允许删除文件，不能删除目录：{target}")
+        if target not in seen:
+            seen.add(target)
+            validated.append(target)
+
+    deleted: list[str] = []
+    for target in validated:
         send2trash(str(target))
         deleted.append(str(target))
     return deleted
-
-
-def export_csv(result: ScanResult, destination: str | Path) -> str:
-    dest = Path(destination)
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    rows: list[tuple[str, str, str]] = []
-    for group in result.duplicate_groups:
-        for path in group:
-            rows.append(("duplicate", path, f"group_size={len(group)}"))
-    rows.extend(("large_file", path, "") for path in result.large_files)
-    rows.extend(("empty_file", path, "") for path in result.empty_files)
-    rows.extend(("empty_directory", path, "") for path in result.empty_dirs)
-    rows.extend(("error", "", error) for error in result.errors)
-    with dest.open("w", newline="", encoding="utf-8-sig") as stream:
-        writer = csv.writer(stream)
-        writer.writerow(["category", "path", "note"])
-        writer.writerows(rows)
-    return str(dest)
