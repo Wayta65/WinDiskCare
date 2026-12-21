@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 import windiskcare.core as core
 from windiskcare.core import delete_files, scan_directory
+from windiskcare.selection import SelectionModel
 
 
 class CoreTests(unittest.TestCase):
@@ -64,8 +65,6 @@ class CoreTests(unittest.TestCase):
     def test_delete_validates_batch_before_deleting_any_file(self):
         first = self.root / "first.txt"
         first.write_text("safe")
-        with self.assertRaises(FileNotFoundError):
-            delete_files([first, self.root / "missing.txt"])
         with patch.object(core, "send2trash") as recycle:
             with self.assertRaises(FileNotFoundError):
                 delete_files([first, self.root / "missing.txt"])
@@ -91,6 +90,29 @@ class CoreTests(unittest.TestCase):
                 delete_files([link])
         recycle.assert_not_called()
         self.assertTrue(source.exists())
+
+
+class SelectionModelTests(unittest.TestCase):
+    def setUp(self):
+        self.model = SelectionModel()
+
+    def test_independent_toggle(self):
+        self.assertTrue(self.model.toggle("row-1"))
+        self.assertTrue(self.model.contains("row-1"))
+        self.assertFalse(self.model.toggle("row-1"))
+        self.assertFalse(self.model.contains("row-1"))
+
+    def test_select_all_and_clear(self):
+        rows = ["row-1", "row-2", "row-3"]
+        self.model.select_all(rows)
+        self.assertEqual(self.model.selected(rows), rows)
+        self.model.clear()
+        self.assertEqual(self.model.selected(rows), [])
+
+    def test_selected_preserves_display_order_and_ignores_unknown_rows(self):
+        self.model.add("row-3")
+        self.model.add("row-1")
+        self.assertEqual(self.model.selected(["row-1", "row-2", "row-3"]), ["row-1", "row-3"])
 
 
 if __name__ == "__main__":
