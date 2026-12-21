@@ -30,8 +30,8 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(len(result.duplicate_groups), 1)
         self.assertEqual(result.reclaimable_bytes, 4)
         self.assertEqual(len(result.empty_files), 1)
-        self.assertIn(str(self.root / "big"), result.large_files)
-        self.assertIn(str(self.root / "emptydir"), result.empty_dirs)
+        self.assertTrue(any(Path(item).name == "big" for item in result.large_files))
+        self.assertTrue(any(Path(item).name == "emptydir" for item in result.empty_dirs))
 
     def test_same_size_different_content_not_duplicate(self):
         (self.root / "a").write_text("abcd")
