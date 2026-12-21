@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - fix/windows-tcltk-bundle
+      - main
   workflow_dispatch:
 
 permissions:
