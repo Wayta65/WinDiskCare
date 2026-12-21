@@ -1,0 +1,70 @@
+name: Windows build with Tcl Tk runtime
+
+on:
+  push:
+    branches:
+      - fix/windows-tcltk-bundle
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Verify Tcl Tk source directories
+        shell: pwsh
+        run: |
+          $tcl = Join-Path $env:pythonLocation "tcl/tcl8.6"
+          $tk = Join-Path $env:pythonLocation "tcl/tk8.6"
+          if (!(Test-Path $tcl)) { throw "Missing Tcl runtime directory: $tcl" }
+          if (!(Test-Path $tk)) { throw "Missing Tk runtime directory: $tk" }
+          Write-Host "Tcl: $tcl"
+          Write-Host "Tk:  $tk"
+
+      - name: Compile and test
+        shell: pwsh
+        run: |
+          $env:PYTHONPATH = "src"
+          python -m compileall -q src tests
+          python -m unittest discover -s tests -v
+
+      - name: Build Windows application with explicit Tcl Tk data
+        shell: pwsh
+        run: |
+          $tcl = Join-Path $env:pythonLocation "tcl/tcl8.6"
+          $tk = Join-Path $env:pythonLocation "tcl/tk8.6"
+          pyinstaller --noconfirm --clean --windowed --name WinDiskCare --paths src --hidden-import=tkinter --hidden-import=_tkinter --add-data "$tcl;_tcl_data" --add-data "$tk;_tk_data" src/run.py
+          if (!(Test-Path "dist/WinDiskCare/WinDiskCare.exe")) { throw "EXE was not generated" }
+
+      - name: Verify bundled Tcl Tk files
+        shell: pwsh
+        run: |
+          $bundle = "dist/WinDiskCare/_internal"
+          if (!(Test-Path (Join-Path $bundle "_tcl_data"))) { throw "Bundled Tcl data not found" }
+          if (!(Test-Path (Join-Path $bundle "_tk_data"))) { throw "Bundled Tk data not found" }
+          if (!(Get-ChildItem (Join-Path $bundle "_tcl_data") -Recurse -Filter "init.tcl" -ErrorAction SilentlyContinue)) { throw "Tcl init.tcl missing" }
+          if (!(Get-ChildItem (Join-Path $bundle "_tk_data") -Recurse -Filter "tk.tcl" -ErrorAction SilentlyContinue)) { throw "Tk tk.tcl missing" }
+
+      - name: Upload fixed Windows build
+        uses: actions/upload-artifact@v4
+        with:
+          name: WinDiskCare-Windows-TclTk-Fixed
+          path: dist/WinDiskCare
+          if-no-files-found: error
+          retention-days: 14
