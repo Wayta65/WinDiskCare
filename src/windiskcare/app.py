@@ -127,7 +127,7 @@ class WinDiskCareApp:
             ]
             for category, paths in categories:
                 for path in paths:
-                    self.tree.insert("", "end", values=("☐", category, path))
+                    self.tree.insert("", "end", values=("[ ]", category, path))
             self.summary.set(
                 f"扫描文件 {result.files_scanned} 个 | 重复组 {len(result.duplicate_groups)} 组 | "
                 f"预计可释放 {result.reclaimable_bytes / 1024 / 1024:.2f} MB | "
@@ -146,7 +146,7 @@ class WinDiskCareApp:
             self._selection.add(item)
         else:
             self._selection.discard(item)
-        values[0] = "☑" if checked else "☐"
+        values[0] = "[x]" if checked else "[ ]"
         self.tree.item(item, values=values)
 
     def _toggle_item(self, item: str):
