@@ -1,0 +1,47 @@
+name: Windows build and tests
+
+on:
+  push:
+    branches: ["main", "01", "feat/windiskcare-complete"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-build:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+      - name: Install dependencies
+        run: python -m pip install --upgrade pip && python -m pip install -r requirements.txt
+      - name: Compile
+        run: python -m compileall -q src tests
+      - name: Unit tests
+        env:
+          PYTHONPATH: src
+        run: python -m unittest discover -s tests -v
+      - name: Build Windows application
+        run: python -m PyInstaller --noconfirm --clean --windowed --name WinDiskCare --paths src src/run.py
+      - name: Verify executable
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "dist/WinDiskCare/WinDiskCare.exe")) {
+            throw "Windows executable was not produced."
+          }
+          Get-Item "dist/WinDiskCare/WinDiskCare.exe" | Format-List FullName,Length
+      - name: Upload Windows build
+        uses: actions/upload-artifact@v4
+        with:
+          name: WinDiskCare-Windows-Python312
+          path: dist/WinDiskCare/
+          if-no-files-found: error
+          retention-days: 14
