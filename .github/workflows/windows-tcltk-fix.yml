@@ -1,4 +1,4 @@
-name: Windows build with Tcl Tk runtime
+name: Windows build with bundled Tcl Tk runtime
 
 on:
   push:
