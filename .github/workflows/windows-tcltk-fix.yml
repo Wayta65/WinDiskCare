@@ -5,6 +5,7 @@ on:
     branches:
       - fix/windows-tcltk-bundle
       - feat/multi-select-delete-no-quarantine-csv
+      - fix/explicit-checkbox-multiselect
       - main
   pull_request:
     branches:
@@ -68,7 +69,7 @@ jobs:
       - name: Upload fixed Windows build
         uses: actions/upload-artifact@v4
         with:
-          name: WinDiskCare-Windows-MultiSelect
+          name: WinDiskCare-Windows-Checkbox-MultiSelect
           path: dist/WinDiskCare
           if-no-files-found: error
           retention-days: 14
