@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 import threading
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from typing import Callable
 
-from .core import export_csv, list_quarantined, quarantine_files, restore_file, scan_directory
+from .core import delete_files, export_csv, list_quarantined, quarantine_files, restore_file, scan_directory
 
 
 class WinDiskCareApp:
@@ -46,10 +49,16 @@ class WinDiskCareApp:
         scrollbar = ttk.Scrollbar(frame, orient="vertical", command=self.tree.yview)
         scrollbar.pack(side="right", fill="y")
         self.tree.configure(yscrollcommand=scrollbar.set)
+        self.tree.bind("<Double-1>", self._on_tree_double_click)
         bottom = ttk.Frame(self.root, padding=10)
         bottom.pack(fill="x")
+        ttk.Button(bottom, text="全选", command=self._select_all).pack(side="left")
+        ttk.Button(bottom, text="取消选择", command=self._clear_selection).pack(side="left", padx=4)
+        ttk.Button(bottom, text="定位文件", command=self._locate_selected).pack(side="left", padx=4)
         self.quarantine_button = ttk.Button(bottom, text="隔离选中文件", command=self._quarantine)
-        self.quarantine_button.pack(side="left")
+        self.quarantine_button.pack(side="left", padx=4)
+        self.delete_button = ttk.Button(bottom, text="删除选中文件", command=self._delete_selected)
+        self.delete_button.pack(side="left", padx=4)
         self.restore_button = ttk.Button(bottom, text="查看/恢复隔离区", command=self._restore_window)
         self.restore_button.pack(side="left", padx=6)
         ttk.Button(bottom, text="导出 CSV", command=self._export).pack(side="left")
@@ -60,6 +69,7 @@ class WinDiskCareApp:
         self.scan_button.configure(state=state)
         self.quarantine_button.configure(state=state)
         self.restore_button.configure(state=state)
+        self.delete_button.configure(state=state)
         if message:
             self.status.set(message)
 
@@ -121,6 +131,67 @@ class WinDiskCareApp:
             self.status.set(f"扫描完成；访问错误 {len(result.errors)} 项")
 
         self._run_background(lambda: scan_directory(root_path, threshold), done, "扫描")
+
+
+    def _select_all(self):
+        self.tree.selection_set(self.tree.get_children())
+
+    def _clear_selection(self):
+        self.tree.selection_remove(self.tree.selection())
+
+    def _selected_paths(self) -> list[str]:
+        return [self.tree.item(item, "values")[1] for item in self.tree.selection()]
+
+    def _locate_path(self, raw_path: str):
+        path = Path(raw_path)
+        if not path.exists():
+            messagebox.showwarning("文件不存在", f"该文件可能已被移动或删除：\\n{path}", parent=self.root)
+            return
+        try:
+            if sys.platform == "win32":
+                subprocess.Popen(["explorer.exe", f"/select,{path}"])
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", "-R", str(path)])
+            else:
+                subprocess.Popen(["xdg-open", str(path.parent)])
+        except OSError as exc:
+            messagebox.showerror("定位失败", str(exc), parent=self.root)
+
+    def _locate_selected(self):
+        paths = self._selected_paths()
+        if not paths:
+            messagebox.showinfo("提示", "请先选择一个文件", parent=self.root)
+            return
+        if len(paths) > 1:
+            messagebox.showinfo("提示", "定位时请只选择一个文件。", parent=self.root)
+            return
+        self._locate_path(paths[0])
+
+    def _on_tree_double_click(self, event):
+        item = self.tree.identify_row(event.y)
+        if not item:
+            return
+        self.tree.selection_set(item)
+        self._locate_path(self.tree.item(item, "values")[1])
+
+    def _delete_selected(self):
+        paths = self._selected_paths()
+        if not paths:
+            messagebox.showinfo("提示", "请先选择要删除的文件", parent=self.root)
+            return
+        if not messagebox.askyesno(
+            "确认删除",
+            f"确定将选中的 {len(paths)} 个文件移入 Windows 回收站吗？\\n"
+            "文件不会被永久删除，之后可从回收站恢复。",
+            parent=self.root,
+        ):
+            return
+
+        def done(deleted):
+            messagebox.showinfo("删除完成", f"已将 {len(deleted)} 个文件移入回收站。", parent=self.root)
+            self._scan()
+
+        self._run_background(lambda: delete_files(paths), done, "删除")
 
     def _quarantine(self):
         selected = self.tree.selection()

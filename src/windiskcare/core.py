@@ -11,6 +11,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
+from send2trash import send2trash
+
 CHUNK_SIZE = 1024 * 1024
 
 
@@ -224,6 +226,26 @@ def restore_file(item_id: str, quarantine_root: str | Path | None = None) -> str
             pass
         raise
     return str(target)
+
+
+
+def delete_files(paths: list[str | Path]) -> list[str]:
+    """Move selected files to the operating system recycle bin, never permanently unlink them."""
+    deleted: list[str] = []
+    seen: set[Path] = set()
+    for raw in paths:
+        original = Path(raw).expanduser()
+        if original.is_symlink():
+            raise ValueError(f"不允许删除符号链接：{original}")
+        target = original.resolve(strict=True)
+        if not target.is_file():
+            raise FileNotFoundError(str(target))
+        if target in seen:
+            continue
+        seen.add(target)
+        send2trash(str(target))
+        deleted.append(str(target))
+    return deleted
 
 
 def export_csv(result: ScanResult, destination: str | Path) -> str:

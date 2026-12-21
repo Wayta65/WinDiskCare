@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import windiskcare.core as core
 from windiskcare.core import (
-    ScanResult, export_csv, list_quarantined, quarantine_files,
+    ScanResult, delete_files, export_csv, list_quarantined, quarantine_files,
     restore_file, scan_directory,
 )
 
@@ -125,6 +125,42 @@ class CoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             restore_file("abc", qroot)
         self.assertTrue(outside.exists())
+
+
+    def test_delete_moves_file_to_recycle_bin(self):
+        source = self.root / "delete-me.txt"
+        source.write_text("recoverable")
+        with patch.object(core, "send2trash") as recycle:
+            deleted = delete_files([source])
+        self.assertEqual(deleted, [str(source.resolve())])
+        recycle.assert_called_once_with(str(source.resolve()))
+        self.assertTrue(source.exists())
+
+    def test_delete_deduplicates_paths(self):
+        source = self.root / "once.txt"
+        source.write_text("recoverable")
+        with patch.object(core, "send2trash") as recycle:
+            deleted = delete_files([source, source])
+        self.assertEqual(len(deleted), 1)
+        recycle.assert_called_once()
+
+    def test_delete_rejects_missing_file(self):
+        with self.assertRaises(FileNotFoundError):
+            delete_files([self.root / "missing.txt"])
+
+    def test_delete_rejects_symlink(self):
+        source = self.root / "real.txt"
+        source.write_text("safe")
+        link = self.root / "link.txt"
+        try:
+            link.symlink_to(source)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlink creation unavailable")
+        with patch.object(core, "send2trash") as recycle:
+            with self.assertRaises(ValueError):
+                delete_files([link])
+        recycle.assert_not_called()
+        self.assertTrue(source.exists())
 
     def test_csv_includes_errors(self):
         result = ScanResult(root=str(self.root), errors=["permission denied"])
