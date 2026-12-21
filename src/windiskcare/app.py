@@ -9,6 +9,7 @@ from tkinter import filedialog, messagebox, ttk
 from typing import Callable
 
 from .core import delete_files, scan_directory
+from .selection import SelectionModel
 
 
 class WinDiskCareApp:
@@ -18,6 +19,7 @@ class WinDiskCareApp:
         self.root.geometry("1080x700")
         self.result = None
         self._busy = False
+        self._selection = SelectionModel()
         self._build()
 
     def _build(self):
@@ -38,31 +40,35 @@ class WinDiskCareApp:
         self.summary = tk.StringVar(value="尚无扫描结果")
         ttk.Label(self.root, textvariable=self.summary, padding=10).pack(fill="x")
 
-        columns = ("category", "path")
+        columns = ("checked", "category", "path")
         frame = ttk.Frame(self.root)
         frame.pack(fill="both", expand=True, padx=10, pady=5)
-        self.tree = ttk.Treeview(frame, columns=columns, show="headings", selectmode="extended")
+        # Use explicit checkbox state instead of native extended row selection.
+        self.tree = ttk.Treeview(frame, columns=columns, show="headings", selectmode="browse")
+        self.tree.heading("checked", text="勾选")
         self.tree.heading("category", text="类别")
         self.tree.heading("path", text="路径")
+        self.tree.column("checked", width=64, minwidth=64, stretch=False, anchor="center")
         self.tree.column("category", width=130, stretch=False)
-        self.tree.column("path", width=880)
+        self.tree.column("path", width=850)
         self.tree.pack(side="left", fill="both", expand=True)
         scrollbar = ttk.Scrollbar(frame, orient="vertical", command=self.tree.yview)
         scrollbar.pack(side="right", fill="y")
         self.tree.configure(yscrollcommand=scrollbar.set)
+        self.tree.bind("<Button-1>", self._on_tree_click)
         self.tree.bind("<Double-1>", self._on_tree_double_click)
-        self.tree.bind("<<TreeviewSelect>>", self._selection_changed)
+        self.tree.bind("<space>", self._toggle_focused_shortcut)
         self.tree.bind("<Control-a>", self._select_all_shortcut)
         self.tree.bind("<Control-A>", self._select_all_shortcut)
 
         bottom = ttk.Frame(self.root, padding=10)
         bottom.pack(fill="x")
         ttk.Button(bottom, text="全选", command=self._select_all).pack(side="left")
-        ttk.Button(bottom, text="取消选择", command=self._clear_selection).pack(side="left", padx=4)
+        ttk.Button(bottom, text="取消全选", command=self._clear_selection).pack(side="left", padx=4)
         ttk.Button(bottom, text="定位文件", command=self._locate_selected).pack(side="left", padx=4)
-        self.delete_button = ttk.Button(bottom, text="删除选中文件", command=self._delete_selected)
+        self.delete_button = ttk.Button(bottom, text="删除勾选文件", command=self._delete_selected)
         self.delete_button.pack(side="left", padx=4)
-        self.selection_status = tk.StringVar(value="已选择 0 项")
+        self.selection_status = tk.StringVar(value="已勾选 0 项")
         ttk.Label(bottom, textvariable=self.selection_status).pack(side="right")
 
     def _set_busy(self, busy: bool, message: str = ""):
@@ -111,6 +117,7 @@ class WinDiskCareApp:
 
         def done(result):
             self.result = result
+            self._selection.clear()
             self.tree.delete(*self.tree.get_children())
             categories = [
                 ("重复文件", [path for group in result.duplicate_groups for path in group]),
@@ -120,7 +127,7 @@ class WinDiskCareApp:
             ]
             for category, paths in categories:
                 for path in paths:
-                    self.tree.insert("", "end", values=(category, path))
+                    self.tree.insert("", "end", values=("[ ]", category, path))
             self.summary.set(
                 f"扫描文件 {result.files_scanned} 个 | 重复组 {len(result.duplicate_groups)} 组 | "
                 f"预计可释放 {result.reclaimable_bytes / 1024 / 1024:.2f} MB | "
@@ -131,29 +138,70 @@ class WinDiskCareApp:
 
         self._run_background(lambda: scan_directory(self.path_var.get(), threshold), done, "扫描")
 
-    def _select_all(self):
-        self.tree.selection_set(self.tree.get_children())
+    def _set_checked(self, item: str, checked: bool):
+        values = list(self.tree.item(item, "values"))
+        if not values:
+            return
+        if checked:
+            self._selection.add(item)
+        else:
+            self._selection.discard(item)
+        values[0] = "[x]" if checked else "[ ]"
+        self.tree.item(item, values=values)
+
+    def _toggle_item(self, item: str):
+        if not item:
+            return
+        self._set_checked(item, not self._selection.contains(item))
         self._selection_changed()
+
+    def _on_tree_click(self, event):
+        region = self.tree.identify_region(event.x, event.y)
+        column = self.tree.identify_column(event.x)
+        if region == "heading" and column == "#1":
+            self._select_all()
+            return "break"
+        item = self.tree.identify_row(event.y)
+        if item and region == "cell" and column == "#1":
+            self.tree.focus(item)
+            self.tree.selection_set(item)
+            self._toggle_item(item)
+            return "break"
+        return None
+
+    def _toggle_focused_shortcut(self, _event):
+        self._toggle_item(self.tree.focus())
+        return "break"
 
     def _select_all_shortcut(self, _event):
         self._select_all()
         return "break"
 
+    def _select_all(self):
+        for item in self.tree.get_children():
+            self._set_checked(item, True)
+        self._selection_changed()
+
     def _clear_selection(self):
-        self.tree.selection_remove(self.tree.selection())
+        for item in self.tree.get_children():
+            self._set_checked(item, False)
         self._selection_changed()
 
     def _selected_items(self) -> list[tuple[str, str]]:
-        return [
-            (str(self.tree.item(item, "values")[0]), str(self.tree.item(item, "values")[1]))
-            for item in self.tree.selection()
-        ]
+        selected = []
+        for item in self.tree.get_children():
+            if self._selection.contains(item):
+                values = self.tree.item(item, "values")
+                selected.append((str(values[1]), str(values[2])))
+        return selected
 
     def _selected_paths(self) -> list[str]:
         return [path for category, path in self._selected_items() if category != "空文件夹"]
 
-    def _selection_changed(self, _event=None):
-        self.selection_status.set(f"已选择 {len(self.tree.selection())} 项（文件 {len(self._selected_paths())} 个）")
+    def _selection_changed(self):
+        items = self._selected_items()
+        files = sum(category != "空文件夹" for category, _path in items)
+        self.selection_status.set(f"已勾选 {len(items)} 项（文件 {files} 个）")
 
     def _locate_path(self, raw_path: str):
         path = Path(raw_path)
@@ -176,26 +224,27 @@ class WinDiskCareApp:
     def _locate_selected(self):
         paths = self._selected_paths()
         if len(paths) != 1:
-            messagebox.showinfo("提示", "定位时请只选择一个文件或文件夹。", parent=self.root)
+            messagebox.showinfo("提示", "定位时请只勾选一个文件或文件夹。", parent=self.root)
             return
         self._locate_path(paths[0])
 
     def _on_tree_double_click(self, event):
         item = self.tree.identify_row(event.y)
         if item:
+            self.tree.focus(item)
             self.tree.selection_set(item)
-            self._locate_path(str(self.tree.item(item, "values")[1]))
+            self._locate_path(str(self.tree.item(item, "values")[2]))
 
     def _delete_selected(self):
         items = self._selected_items()
         paths = [path for category, path in items if category != "空文件夹"]
         directories = sum(category == "空文件夹" for category, _path in items)
         if not paths:
-            messagebox.showinfo("提示", "请先选择要删除的文件；空文件夹不会被此操作删除。", parent=self.root)
+            messagebox.showinfo("提示", "请先勾选要删除的文件；空文件夹不会被此操作删除。", parent=self.root)
             return
-        detail = f"确定将选中的 {len(paths)} 个文件移入系统回收站吗？"
+        detail = f"确定将勾选的 {len(paths)} 个文件移入系统回收站吗？"
         if directories:
-            detail += f"\n另有 {directories} 个空文件夹已选中，将被跳过。"
+            detail += f"\n另有 {directories} 个空文件夹已勾选，将被跳过。"
         detail += "\n文件可从回收站恢复。"
         if not messagebox.askyesno("确认批量删除", detail, parent=self.root):
             return
