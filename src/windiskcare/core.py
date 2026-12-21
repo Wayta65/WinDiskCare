@@ -7,11 +7,11 @@ import os
 import shutil
 import tempfile
 import uuid
-
-from send2trash import send2trash
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
+
+from send2trash import send2trash
 
 CHUNK_SIZE = 1024 * 1024
 
