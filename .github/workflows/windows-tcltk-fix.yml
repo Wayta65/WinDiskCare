@@ -4,6 +4,10 @@ on:
   push:
     branches:
       - fix/windows-tcltk-bundle
+      - feat/multi-select-delete-no-quarantine-csv
+      - main
+  pull_request:
+    branches:
       - main
   workflow_dispatch:
 
@@ -64,7 +68,7 @@ jobs:
       - name: Upload fixed Windows build
         uses: actions/upload-artifact@v4
         with:
-          name: WinDiskCare-Windows-TclTk-Fixed
+          name: WinDiskCare-Windows-MultiSelect
           path: dist/WinDiskCare
           if-no-files-found: error
           retention-days: 14
